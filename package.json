@@ -1,0 +1,9 @@
+{
+  "name": "particles_lorenz",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/model.test.js",
+    "serve": "python -m http.server 5173"
+  }
+}

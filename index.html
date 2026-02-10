@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Particles Lorenz</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #05070d;
+        color: #c9d5ea;
+        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+      }
+
+      #app {
+        width: 100%;
+        height: 100%;
+        position: relative;
+      }
+
+      #hud {
+        position: absolute;
+        left: 12px;
+        top: 10px;
+        z-index: 2;
+        font-size: 12px;
+        opacity: 0.85;
+      }
+
+      #pauseBtn,
+      #renderBtn {
+        margin-top: 8px;
+        margin-right: 6px;
+        padding: 6px 10px;
+        border: 1px solid #6e7a96;
+        border-radius: 4px;
+        background: #0f1523;
+        color: #d3def2;
+        cursor: pointer;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div id="hud">
+        <div>Time axis is vertical (Y). Hold mouse button to inspect (simulation paused).</div>
+        <button id="pauseBtn" type="button">Pause simulation</button>
+        <button id="renderBtn" type="button">Stop rendering</button>
+      </div>
+    </div>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
