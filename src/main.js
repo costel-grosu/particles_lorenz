@@ -155,20 +155,18 @@ function buildWorldlines() {
 function buildRays() {
   clearGroup(rayGroup);
   const nowT = sim.currentCoordinateTime;
-  const visibleRays = sim.rays.filter((r) => nowT - r.emitT <= CONFIG.historySeconds);
+  const visibleRays = sim.receivedRays.filter((r) => nowT - r.receivedT <= CONFIG.historySeconds);
 
   for (const ray of visibleRays) {
-    const receiver = sim.particles[ray.toId];
-    const endT = ray.received ? ray.receivedT : Math.min(nowT, ray.estimatedArrivalT);
     const start = transformedEvent(ray.emitX, ray.emitZ, ray.emitT);
-    const end = transformedEvent(receiver.pos.x, receiver.pos.z, endT);
+    const end = transformedEvent(ray.receiveX, ray.receiveZ, ray.receivedT);
 
     const points = [
       new THREE.Vector3(start.x, start.t - nowT, start.z),
       new THREE.Vector3(end.x, end.t - nowT, end.z)
     ];
     const geo = new THREE.BufferGeometry().setFromPoints(points);
-    const opacity = Math.max(0.08, 1 - (nowT - ray.emitT) / CONFIG.historySeconds);
+    const opacity = Math.max(0.08, 1 - (nowT - ray.receivedT) / CONFIG.historySeconds);
     const mat = new THREE.LineBasicMaterial({
       color: "#9aa0ad",
       transparent: true,

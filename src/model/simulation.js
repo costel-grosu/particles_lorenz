@@ -6,13 +6,16 @@ import {
   pruneWorldline,
   recordWorldlinePoint
 } from "./particle.js";
-import { createRay, maybeReceiveRay, pruneRays } from "./rays.js";
-import { length } from "./math.js";
+import { createRay, maybeReceiveRay, pruneRays, pruneReceivedRays } from "./rays.js";
 
 export function createSimulation(customConfig = {}) {
   const config = { ...CONFIG, ...customConfig };
   const particles = Array.from({ length: config.particleCount }, (_, i) => createParticle(i, config));
   const rays = [];
+  const receivedRays = [];
+  const pendingRays = Array.from({ length: config.particleCount }, () =>
+    Array.from({ length: config.particleCount }, () => [])
+  );
   const events = [];
   const receptions = [];
 
@@ -40,9 +43,9 @@ export function createSimulation(customConfig = {}) {
         continue;
       }
 
-      const dist = length(target.pos.x - emit.x, target.pos.z - emit.z);
-      const approxArrival = emit.t + dist / config.c;
-      rays.push(createRay(particle.id, target.id, emit, approxArrival));
+      const ray = createRay(particle.id, target.id, emit);
+      rays.push(ray);
+      pendingRays[particle.id][target.id].push(ray);
     }
   }
 
@@ -51,6 +54,7 @@ export function createSimulation(customConfig = {}) {
       pruneWorldline(p, currentCoordinateTime, config.historySeconds);
     }
     pruneRays(rays, currentCoordinateTime, config.historySeconds);
+    pruneReceivedRays(receivedRays, currentCoordinateTime, config.historySeconds);
 
     const minT = currentCoordinateTime - config.historySeconds;
     while (events.length && events[0].t < minT) {
@@ -62,17 +66,27 @@ export function createSimulation(customConfig = {}) {
   }
 
   function updateRayReceipts() {
-    for (const ray of rays) {
-      if (ray.received) {
-        continue;
-      }
-      const receiver = particles[ray.toId];
-      const didReceive = maybeReceiveRay(ray, receiver);
-      if (didReceive) {
+    for (let fromId = 0; fromId < particles.length; fromId += 1) {
+      for (let toId = 0; toId < particles.length; toId += 1) {
+        if (fromId === toId) {
+          continue;
+        }
+        const queue = pendingRays[fromId][toId];
+        if (queue.length === 0) {
+          continue;
+        }
+        const oldestRay = queue[0];
+        const receiver = particles[toId];
+        const didReceive = maybeReceiveRay(oldestRay, receiver, config.c);
+        if (!didReceive) {
+          continue;
+        }
+        queue.shift();
+        receivedRays.push(oldestRay);
         receptions.push({
-          fromId: ray.fromId,
-          toId: ray.toId,
-          t: ray.receivedT
+          fromId: oldestRay.fromId,
+          toId: oldestRay.toId,
+          t: oldestRay.receivedT
         });
       }
     }
@@ -114,6 +128,7 @@ export function createSimulation(customConfig = {}) {
     config,
     particles,
     rays,
+    receivedRays,
     events,
     receptions,
     get currentCoordinateTime() {
