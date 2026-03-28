@@ -2,11 +2,18 @@ import * as THREE from "https://unpkg.com/three@0.162.0/build/three.module.js";
 import { OrbitControls } from "https://unpkg.com/three@0.162.0/examples/jsm/controls/OrbitControls.js?module";
 import { CONFIG } from "./config.js";
 import { createSimulation } from "./model/simulation.js";
+import { length } from "./model/math.js";
 import { lorentzTransform2p1 } from "./view/lorentz.js";
 
 const app = document.getElementById("app");
 const pauseBtn = document.getElementById("pauseBtn");
 const renderBtn = document.getElementById("renderBtn");
+const speedDownBtn = document.getElementById("speedDownBtn");
+const speedUpBtn = document.getElementById("speedUpBtn");
+const addParticleBtn = document.getElementById("addParticleBtn");
+const removeParticleBtn = document.getElementById("removeParticleBtn");
+const simSpeedLabel = document.getElementById("simSpeedLabel");
+const speedTableBody = document.getElementById("speedTableBody");
 const sim = createSimulation();
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -18,7 +25,8 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color("#04070f");
 
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 500);
-camera.position.set(0, 7, 20);
+const sceneSpan = Math.max(CONFIG.boundingBoxSize, CONFIG.boundingBoxHeight);
+camera.position.set(0, CONFIG.boundingBoxHeight * 0.35, sceneSpan * 1.45);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
@@ -55,12 +63,18 @@ createBoundingBox();
 const particleGroup = new THREE.Group();
 const worldlineGroup = new THREE.Group();
 const rayGroup = new THREE.Group();
+const speedArrowGroup = new THREE.Group();
 scene.add(worldlineGroup);
 scene.add(rayGroup);
+scene.add(speedArrowGroup);
 scene.add(particleGroup);
 
 const sphereGeometry = new THREE.SphereGeometry(0.12, 14, 14);
-const particleMeshes = sim.particles.map((p) => {
+const particleMeshes = [];
+const speedArrows = [];
+const speedRows = [];
+
+function createParticleMesh(p) {
   const mat = new THREE.MeshStandardMaterial({
     color: p.color,
     transparent: false,
@@ -70,11 +84,61 @@ const particleMeshes = sim.particles.map((p) => {
   mesh.renderOrder = 3;
   particleGroup.add(mesh);
   return mesh;
-});
+}
+
+function createSpeedRow(p) {
+  const tr = document.createElement("tr");
+  const idTd = document.createElement("td");
+  idTd.textContent = `P${p.id}`;
+  const speedTd = document.createElement("td");
+  speedTd.textContent = "0.000";
+  tr.appendChild(idTd);
+  tr.appendChild(speedTd);
+  tr.style.color = p.color;
+  speedTableBody?.appendChild(tr);
+  return { tr, speedTd };
+}
+
+function createSpeedArrow(p) {
+  const color = new THREE.Color(p.color);
+  const arrow = new THREE.ArrowHelper(
+    new THREE.Vector3(1, 0, 0),
+    new THREE.Vector3(0, 0, 0),
+    0.6,
+    color.getHex(),
+    0.2,
+    0.12
+  );
+  arrow.renderOrder = 4;
+  speedArrowGroup.add(arrow);
+  return arrow;
+}
+
+function syncParticleVisuals() {
+  while (particleMeshes.length < sim.particles.length) {
+    const p = sim.particles[particleMeshes.length];
+    particleMeshes.push(createParticleMesh(p));
+    speedArrows.push(createSpeedArrow(p));
+    speedRows.push(createSpeedRow(p));
+  }
+  while (particleMeshes.length > sim.particles.length) {
+    const mesh = particleMeshes.pop();
+    particleGroup.remove(mesh);
+    mesh.geometry?.dispose();
+    mesh.material?.dispose();
+    const arrow = speedArrows.pop();
+    speedArrowGroup.remove(arrow);
+    const row = speedRows.pop();
+    row?.tr.remove();
+  }
+}
+
+syncParticleVisuals();
 
 let inspectPaused = false;
 let simPaused = false;
 let renderStopped = false;
+let simSpeedFactor = 1;
 let rafId = null;
 renderer.domElement.addEventListener("pointerdown", () => {
   inspectPaused = true;
@@ -106,15 +170,7 @@ function transformedEvent(x, z, t) {
 }
 
 function updateCamera(nowSec) {
-  if (!inspectPaused && !simPaused) {
-    const orbitRadius = 20;
-    const angle = nowSec * CONFIG.autoOrbitSpeed;
-    const targetY = 0;
-    camera.position.x = Math.cos(angle) * orbitRadius;
-    camera.position.z = Math.sin(angle) * orbitRadius;
-    camera.position.y += (7 + targetY - camera.position.y) * 0.05;
-  }
-  controls.target.set(0, -3, 0);
+  controls.target.set(0, -CONFIG.boundingBoxHeight * 0.5, 0);
   controls.update();
 }
 
@@ -167,8 +223,9 @@ function buildRays() {
     ];
     const geo = new THREE.BufferGeometry().setFromPoints(points);
     const opacity = Math.max(0.08, 1 - (nowT - ray.receivedT) / CONFIG.historySeconds);
+    const emitterColor = particleMeshes[ray.fromId].material.color.getHex();
     const mat = new THREE.LineBasicMaterial({
-      color: "#9aa0ad",
+      color: emitterColor,
       transparent: true,
       opacity,
       depthWrite: false,
@@ -180,6 +237,39 @@ function buildRays() {
   }
 }
 
+function updateSpeedTable() {
+  for (let i = 0; i < sim.particles.length; i += 1) {
+    const p = sim.particles[i];
+    const speedOverC = length(p.vel.x, p.vel.z) / CONFIG.c;
+    speedRows[i].speedTd.textContent = speedOverC.toFixed(3);
+  }
+}
+
+function updateSpeedArrows(nowT) {
+  for (let i = 0; i < sim.particles.length; i += 1) {
+    const p = sim.particles[i];
+    const speed = length(p.vel.x, p.vel.z);
+    const arrow = speedArrows[i];
+    const e = transformedEvent(p.pos.x, p.pos.z, p.coordinateTime);
+
+    arrow.position.set(e.x, e.t - nowT, e.z);
+    if (speed < 1e-4) {
+      arrow.visible = false;
+      continue;
+    }
+
+    arrow.visible = true;
+    arrow.setDirection(new THREE.Vector3(p.vel.x, 0, p.vel.z).normalize());
+    arrow.setLength(0.35 + speed * 1.2, 0.18, 0.1);
+  }
+}
+
+function updateSimSpeedLabel() {
+  if (simSpeedLabel) {
+    simSpeedLabel.textContent = `Sim speed: ${simSpeedFactor.toFixed(2)}x`;
+  }
+}
+
 let prev = performance.now();
 let targetCoordinateTime = sim.currentCoordinateTime;
 function renderFrame(nowMs) {
@@ -187,7 +277,7 @@ function renderFrame(nowMs) {
   prev = nowMs;
 
   if (!inspectPaused && !simPaused) {
-    targetCoordinateTime += dtSec;
+    targetCoordinateTime += dtSec * simSpeedFactor;
     let guard = 0;
     while (sim.currentCoordinateTime < targetCoordinateTime && guard < 200) {
       sim.step();
@@ -204,6 +294,8 @@ function renderFrame(nowMs) {
     particleMeshes[i].position.set(e.x, e.t - nowT, e.z);
   }
 
+  updateSpeedTable();
+  updateSpeedArrows(nowT);
   buildWorldlines();
   buildRays();
   updateCamera(nowMs / 1000);
@@ -237,6 +329,26 @@ pauseBtn?.addEventListener("click", () => {
   pauseBtn.textContent = simPaused ? "Resume simulation" : "Pause simulation";
 });
 
+speedDownBtn?.addEventListener("click", () => {
+  simSpeedFactor = Math.max(0.03125, simSpeedFactor * 0.5);
+  updateSimSpeedLabel();
+});
+
+speedUpBtn?.addEventListener("click", () => {
+  simSpeedFactor = Math.min(32, simSpeedFactor * 1.5);
+  updateSimSpeedLabel();
+});
+
+addParticleBtn?.addEventListener("click", () => {
+  sim.addParticle();
+  syncParticleVisuals();
+});
+
+removeParticleBtn?.addEventListener("click", () => {
+  sim.removeLastParticle();
+  syncParticleVisuals();
+});
+
 window.addEventListener("keydown", (event) => {
   if (event.code !== "Space") {
     return;
@@ -259,4 +371,5 @@ renderBtn?.addEventListener("click", () => {
   startAnimationLoop();
 });
 
+updateSimSpeedLabel();
 startAnimationLoop();

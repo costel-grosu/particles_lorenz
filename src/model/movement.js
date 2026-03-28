@@ -11,6 +11,14 @@ function applySpeedCap(vel, maxSpeed) {
 }
 
 function confinedStep(particle, deltaTau, config) {
+  const speed = length(particle.vel.x, particle.vel.z);
+  if (particle.speedTarget == null) {
+    particle.speedTarget = config.minCruiseSpeed + Math.random() * (config.maxSpeed - config.minCruiseSpeed);
+  }
+  if (Math.random() < deltaTau * config.speedTargetChangeRate) {
+    particle.speedTarget = config.minCruiseSpeed + Math.random() * (config.maxSpeed - config.minCruiseSpeed);
+  }
+
   const randomDir = randomUnit();
   const accelMagnitude = config.randomAccel * Math.pow(Math.random(), config.randomAccelBias ?? 1);
   const aRandom = {
@@ -18,9 +26,19 @@ function confinedStep(particle, deltaTau, config) {
     z: randomDir.z * accelMagnitude
   };
 
+  const dir =
+    speed > 1e-6
+      ? { x: particle.vel.x / speed, z: particle.vel.z / speed }
+      : randomDir;
+  const speedError = particle.speedTarget - speed;
+  const speedControl = {
+    x: dir.x * speedError * config.speedControlGain,
+    z: dir.z * speedError * config.speedControlGain
+  };
+
   const aBoundary = confinementAccel(particle.pos, config);
-  const ax = aRandom.x + aBoundary.x - particle.vel.x * config.drag;
-  const az = aRandom.z + aBoundary.z - particle.vel.z * config.drag;
+  const ax = aRandom.x + speedControl.x + aBoundary.x - particle.vel.x * config.drag;
+  const az = aRandom.z + speedControl.z + aBoundary.z - particle.vel.z * config.drag;
 
   particle.vel.x += ax * deltaTau;
   particle.vel.z += az * deltaTau;

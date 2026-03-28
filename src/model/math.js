@@ -23,7 +23,8 @@ export function randomUnit() {
   return { x: Math.cos(a), z: Math.sin(a) };
 }
 
-export function randomColor() {
-  const h = Math.floor(Math.random() * 360);
-  return `hsl(${h}, 80%, 65%)`;
+export function randomColor(index = 0) {
+  const goldenAngle = 137.50776405003785;
+  const h = Math.floor((index * goldenAngle) % 360);
+  return `hsl(${h}, 85%, 62%)`;
 }

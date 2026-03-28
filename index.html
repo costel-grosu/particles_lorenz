@@ -27,10 +27,17 @@
         z-index: 2;
         font-size: 12px;
         opacity: 0.85;
+        background: rgba(8, 12, 20, 0.65);
+        padding: 8px;
+        border-radius: 6px;
       }
 
       #pauseBtn,
-      #renderBtn {
+      #renderBtn,
+      #speedDownBtn,
+      #speedUpBtn,
+      #addParticleBtn,
+      #removeParticleBtn {
         margin-top: 8px;
         margin-right: 6px;
         padding: 6px 10px;
@@ -41,6 +48,29 @@
         cursor: pointer;
         font-size: 12px;
       }
+
+      #simSpeedLabel {
+        margin-top: 8px;
+        opacity: 0.9;
+      }
+
+      #speedTable {
+        margin-top: 8px;
+        border-collapse: collapse;
+        min-width: 180px;
+      }
+
+      #speedTable th,
+      #speedTable td {
+        border-bottom: 1px solid rgba(110, 122, 150, 0.45);
+        padding: 2px 6px;
+        text-align: left;
+      }
+
+      #speedTable th:last-child,
+      #speedTable td:last-child {
+        text-align: right;
+      }
     </style>
   </head>
   <body>
@@ -49,6 +79,20 @@
         <div>Time axis is vertical (Y). Hold mouse button to inspect (simulation paused).</div>
         <button id="pauseBtn" type="button">Pause simulation</button>
         <button id="renderBtn" type="button">Stop rendering</button>
+        <button id="speedDownBtn" type="button">Speed -50%</button>
+        <button id="speedUpBtn" type="button">Speed +50%</button>
+        <button id="addParticleBtn" type="button">Add particle</button>
+        <button id="removeParticleBtn" type="button">Remove particle</button>
+        <div id="simSpeedLabel">Sim speed: 1.00x</div>
+        <table id="speedTable">
+          <thead>
+            <tr>
+              <th>Particle</th>
+              <th>Speed (c)</th>
+            </tr>
+          </thead>
+          <tbody id="speedTableBody"></tbody>
+        </table>
       </div>
     </div>
     <script type="module" src="./src/main.js"></script>
