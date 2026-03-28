@@ -1,19 +1,28 @@
 import { clamp, length, normalize, randomColor, randomUnit } from "./math.js";
 
 export function createParticle(id, config) {
-  const angle = (id / Math.max(1, config.particleCount)) * Math.PI * 2;
-  const r = config.boundaryRadius * 0.3;
-  const pos = { x: Math.cos(angle) * r, z: Math.sin(angle) * r };
-  const dir = randomUnit();
+  let pos;
+  let vel;
+
+  if (id === 0) {
+    pos = { x: 0, z: 0 };
+    vel = { x: 0, z: 0 };
+  } else {
+    const angle = (id / Math.max(1, config.particleCount)) * Math.PI * 2;
+    const r = config.boundaryRadius * 0.3;
+    pos = { x: Math.cos(angle) * r, z: Math.sin(angle) * r };
+    const dir = randomUnit();
+    vel = {
+      x: dir.x * 0.15,
+      z: dir.z * 0.15
+    };
+  }
 
   return {
     id,
-    color: randomColor(),
+    color: randomColor(id),
     pos,
-    vel: {
-      x: dir.x * 0.15,
-      z: dir.z * 0.15
-    },
+    vel,
     properTime: 0,
     coordinateTime: 0,
     nextEventSecond: 1,
@@ -26,6 +35,13 @@ export function coordinateDtFromProper(particle, deltaTau, c) {
   const beta = clamp(v / c, 0, 0.999999);
   const factor = Math.sqrt(1 - beta * beta);
   return deltaTau / Math.max(1e-8, factor);
+}
+
+export function properDtFromCoordinate(particle, deltaT, c) {
+  const v = length(particle.vel.x, particle.vel.z);
+  const beta = clamp(v / c, 0, 0.999999);
+  const factor = Math.sqrt(1 - beta * beta);
+  return deltaT * factor;
 }
 
 export function recordWorldlinePoint(particle) {
@@ -58,4 +74,3 @@ export function confinementAccel(pos, config) {
     z: -n.z * config.boundaryRepulsion * strength
   };
 }
-

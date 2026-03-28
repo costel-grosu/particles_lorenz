@@ -1,80 +1,80 @@
-# Description
-This project uses Three.js.
+# Particles Lorenz
 
-The animation represents particles moving in Minkowski 2-space + 1-time. Light speed is `c = 1`.
-The result is represented in 3D, with time being the vertical dimension.
+Three.js visualization of particles in flat spacetime (2 space dimensions + 1 time dimension), with relativistic proper time and light-ray signaling.
 
-The particles move easily up to `0.95c`, so use Lorentz transforms.
+## What It Shows
+- Time is the vertical axis (`Y`).
+- Particles move in the `X-Z` plane inside a soft circular boundary.
+- Each particle has:
+  - a colored sphere,
+  - a same-color worldline (thick tube),
+  - a same-color speed arrow.
+- Rays are emitted between particles and rendered after reception.
+- Rays use the emitter particle color and fade with age.
 
-# Implementation
-In code, separate clearly the model and visualization/representation.
+## Physics / Model
+- Units use `c = 1` by default.
+- Simulation uses one shared coordinate time step (`t`) for all particles.
+- Each particle tracks its own proper time:
+  - `d_tau = dt * sqrt(1 - v^2 / c^2)`
+- Emission events happen every 1 second of each particle's proper time.
 
-# Model
-All happens in one reference frame, but compute the proper time for each particle because they move at high speed.
-Use special relativity in flat spacetime (2+1D), with proper-time update based on:
-`d_tau = dt * sqrt(1 - v^2)` where `c = 1`.
+### Ray Reception Model
+- For each ordered pair `(from, to)`, pending emitted rays are stored in a FIFO queue.
+- At each simulation step, only the oldest pending ray in each queue is checked.
+- A ray is considered received when the receiver reaches timelike/null separation from emission in this discrete model (`dist <= dt * c`).
+- On reception, ray endpoint/time are stored and the ray moves to `receivedRays` history.
 
-## Time and stepping
-- Simulation runs in real time: `1 sec simulation / 1 sec wall clock`.
-- Update each particle in its own proper time.
-- Use simulation step: `delta_tau = 0.1 sec` for each particle.
-- Assume speed is constant during each step.
-- For representation, apply Lorentz transform as needed.
+## Runtime Controls
+- `Pause simulation`: freezes simulation time, keeps rendering active.
+- `Stop rendering`: stops the animation loop.
+- `Speed -50%`: multiply simulation speed factor by `0.5`.
+- `Speed +50%`: multiply simulation speed factor by `1.5`.
+- `Add particle`: add one particle at runtime.
+- `Remove particle`: remove the last added particle (minimum 1 kept).
+- `Space`: shortcut for pause/resume simulation.
+- Mouse (OrbitControls): inspect scene manually.
 
-## Movement
-The particles are moving randomly on curved trajectories slower than light speed.
-The particles are confined to a circle around the origin.
+## HUD
+- Speed table shows per-particle speed in units of `c` (`v/c`), color-coded by particle.
+- A simulation speed label shows current global speed multiplier.
 
-- Circle radius: `10 sec`.
-- Number of particles is configurable.
-- Movement is controlled by a separate module.
-- Movement modes are config-only (no runtime UI toggle):
-  - Random confined motion
-  - Explosion in all directions
+## Current Default Configuration (`src/config.js`)
+- `particleCount: 3`
+- `maxSpeed: 0.98`
+- `properStep: 0.1` (also used as coordinate step unless overridden)
+- `boundaryRadius: 15`
+- `historySeconds: 30`
+- `verticalWindowSeconds: 30`
+- `movementMode: "confined"`
+- Bounding box:
+  - `boundingBoxSize: 24`
+  - `boundingBoxHeight: 20`
 
-For confined movement, particles slowly accelerate in random directions so trajectories look curved while staying inside the circle.
-Use soft steering near the boundary (for example, a boundary repulsion field), not hard reflection/clamping.
+## Rendering Notes
+- Camera default framing scales with bounding-box size/height.
+- Orbit target is set to bounding-box center.
+- Worldlines and rays render with depth test disabled for visibility in the box.
 
-### Tests
-Add basic informal tests for the model implementation:
-- Particles do not go outside the circle.
-- Proper time is computed correctly.
-- Each second in proper time is detected correctly.
+## Project Structure
+- `src/model/*`: simulation state and physics logic
+- `src/view/lorentz.js`: Lorentz transform helper
+- `src/main.js`: Three.js scene, rendering, HUD wiring, runtime controls
+- `tests/model.test.js`: informal model tests
 
-## Light rays
-Particles communicate with each other via light rays.
-Each particle sends rays to all other particles at 1-second intervals in that particle's proper time.
-This send is an event for that particle.
+## Run (no npm required)
+From the project root `c:\work\particles_lorenz`:
 
-Keep a history for particle world lines and all light rays/events.
-Use an approximate discrete model for light propagation/arrival (exact analytic null-line solving is not required).
+```bash
+python -m http.server 8000
+```
 
-Implementation:
-When a ray is emmited, it is impossible to know when it will be received, because the other particles will move in the future.
-So for each partic
+Then open:
+- `http://localhost:8000`
 
-### Tests
-Compute/verify the number of rays received for each particle pair.
+> If you have Python 2 (not recommended): `python -m SimpleHTTPServer 8000`
 
-## Simulation
-At each simulation step:
-1. Update current position for all particles using the selected movement.
-2. Send new light rays if needed.
-3. Update timelines and events for all particles.
-
-History retention:
-- Keep an additional `20 sec` of history for world lines and events.
-
-# Representation
-Represent all this as a 3D scene; time is the vertical dimension.
-The camera rotates slowly around the scene.
-While the mouse is pressed, animation freezes and the user rotates the scene with the mouse.
-
-Because time is always increasing, move the camera also in time so the center of mass of particles stays near screen center.
-Use about `20 sec` visible extent in the vertical (time) dimension.
-
-Particles are colored, each with a random color at initialization.
-Draw the past timeline for each particle in the same color.
-Slowly fade away timelines and rays as they go to the bottom/past.
-
-Draw all light rays sent by particles to each other.
+## Tests
+```bash
+npm test
+```
