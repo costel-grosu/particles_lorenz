@@ -41,6 +41,9 @@ scene.add(dir);
 const axes = new THREE.AxesHelper(5);
 scene.add(axes);
 
+const grid = new THREE.GridHelper(24, 24, 0x444444, 0x222222);
+scene.add(grid);
+
 function createBoundingBox() {
   const width = CONFIG.boundingBoxSize;
   const height = CONFIG.boundingBoxHeight;
