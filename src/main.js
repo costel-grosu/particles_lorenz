@@ -16,6 +16,9 @@ const simSpeedLabel = document.getElementById("simSpeedLabel");
 const speedTableBody = document.getElementById("speedTableBody");
 const sim = createSimulation();
 
+const frameSelect = document.getElementById("frameSelect");
+const frameTimeOffsetInput = document.getElementById("frameTimeOffset");
+
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -57,7 +60,7 @@ function createBoundingBox() {
     depthWrite: false
   });
   const box = new THREE.LineSegments(edges, material);
-  box.position.set(0, -height * 0.5, 0);
+  box.position.set(0, 0, 0);
   scene.add(box);
 }
 
@@ -72,6 +75,32 @@ scene.add(rayGroup);
 scene.add(speedArrowGroup);
 scene.add(particleGroup);
 
+// Current-time plane and selected-frame origin marker
+const timePlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(CONFIG.boundingBoxSize, CONFIG.boundingBoxSize),
+  new THREE.MeshBasicMaterial({ color: 0x2a9df4, transparent: true, opacity: 0.12, side: THREE.DoubleSide })
+);
+timePlane.rotation.x = -Math.PI / 2;
+timePlane.position.y = 0;
+timePlane.renderOrder = 0;
+scene.add(timePlane);
+
+const originSphereGeom = new THREE.SphereGeometry(0.14, 12, 12);
+const originSphereMat = new THREE.MeshStandardMaterial({ color: 0xffdd57, metalness: 0.2, roughness: 0.6 });
+const originMarker = new THREE.Mesh(originSphereGeom, originSphereMat);
+originMarker.renderOrder = 5;
+originMarker.visible = false;
+scene.add(originMarker);
+
+const originArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0), 0.5, 0xffdd57, 0.12, 0.08);
+originArrow.renderOrder = 6;
+originArrow.visible = false;
+scene.add(originArrow);
+
+let frameParticleId = null;
+let frameTimeOffset = 0;
+let frameTransform = { boost: { vx: 0, vz: 0 }, anchorT: 0, originX: 0, originZ: 0 };
+
 const sphereGeometry = new THREE.SphereGeometry(0.12, 14, 14);
 const particleMeshes = [];
 const speedArrows = [];
@@ -79,7 +108,7 @@ const speedRows = [];
 
 function createParticleMesh(p) {
   const mat = new THREE.MeshStandardMaterial({
-    color: p.color,
+    color: 0xffffff,
     transparent: false,
     opacity: 1
   });
@@ -103,18 +132,50 @@ function createSpeedRow(p) {
 }
 
 function createSpeedArrow(p) {
-  const color = new THREE.Color(p.color);
   const arrow = new THREE.ArrowHelper(
     new THREE.Vector3(1, 0, 0),
     new THREE.Vector3(0, 0, 0),
     0.6,
-    color.getHex(),
+    0xffffff,
     0.2,
     0.12
   );
+  if (arrow.line && arrow.line.material) {
+    arrow.line.material.color.set(0xffffff);
+    arrow.line.material.depthTest = false;
+  }
+  if (arrow.cone && arrow.cone.material) {
+    arrow.cone.material.color.set(0xffffff);
+    arrow.cone.material.depthTest = false;
+  }
   arrow.renderOrder = 4;
   speedArrowGroup.add(arrow);
   return arrow;
+}
+
+function populateFrameSelect() {
+  if (!frameSelect) {
+    return;
+  }
+
+  const selectedValue = frameSelect.value;
+  frameSelect.innerHTML = "";
+
+  const staticOption = document.createElement("option");
+  staticOption.value = "static";
+  staticOption.textContent = "Static world";
+  frameSelect.appendChild(staticOption);
+
+  for (const p of sim.particles) {
+    const option = document.createElement("option");
+    option.value = `particle-${p.id}`;
+    option.textContent = `Particle ${p.id}`;
+    frameSelect.appendChild(option);
+  }
+
+  const validValue = sim.particles.some((p) => `particle-${p.id}` === selectedValue) ? selectedValue : "static";
+  frameSelect.value = validValue;
+  frameParticleId = validValue.startsWith("particle-") ? Number(validValue.split("-")[1]) : null;
 }
 
 function syncParticleVisuals() {
@@ -134,6 +195,8 @@ function syncParticleVisuals() {
     const row = speedRows.pop();
     row?.tr.remove();
   }
+
+  populateFrameSelect();
 }
 
 syncParticleVisuals();
@@ -168,18 +231,184 @@ function clearGroup(group) {
   }
 }
 
+function getFrameOriginEvent(anchorOriginalTime) {
+  // If a particle frame is selected, sample its recorded worldline
+  // to find position and velocity at the requested anchor time.
+  if (frameParticleId !== null && sim.particles[frameParticleId]) {
+    const p = sim.particles[frameParticleId];
+    const sampled = sampleParticleState(p, anchorOriginalTime);
+    return { x: sampled.x, z: sampled.z, t: sampled.t, velX: sampled.velX, velZ: sampled.velZ };
+  }
+
+  return { x: 0, z: 0, t: anchorOriginalTime, velX: 0, velZ: 0 };
+}
+
+// Generic sampler for any particle's worldline state at time t (coordinate time)
+function sampleParticleState(particle, t) {
+  const w = particle.worldline;
+  if (!w || w.length === 0) {
+    return { x: particle.pos.x, z: particle.pos.z, t: particle.coordinateTime, velX: particle.vel.x, velZ: particle.vel.z };
+  }
+
+  // If before first point, extrapolate backward from first two points (or use first point)
+  if (t <= w[0].t) {
+    if (w.length === 1) {
+      return { x: w[0].x, z: w[0].z, t: w[0].t, velX: particle.vel.x, velZ: particle.vel.z };
+    }
+    const a = w[0];
+    const b = w[1];
+    const dt = b.t - a.t || 1e-8;
+    const vx = (b.x - a.x) / dt;
+    const vz = (b.z - a.z) / dt;
+    return { x: a.x + vx * (t - a.t), z: a.z + vz * (t - a.t), t, velX: vx, velZ: vz };
+  }
+
+  // If after last point, extrapolate forward from last two points
+  const last = w[w.length - 1];
+  if (t >= last.t) {
+    if (w.length === 1) {
+      return { x: last.x, z: last.z, t: last.t, velX: particle.vel.x, velZ: particle.vel.z };
+    }
+    const a = w[w.length - 2];
+    const b = last;
+    const dt = b.t - a.t || 1e-8;
+    const vx = (b.x - a.x) / dt;
+    const vz = (b.z - a.z) / dt;
+    return { x: b.x + vx * (t - b.t), z: b.z + vz * (t - b.t), t, velX: vx, velZ: vz };
+  }
+
+  // Otherwise interpolate between two surrounding samples
+  for (let i = 0; i < w.length - 1; i += 1) {
+    const a = w[i];
+    const b = w[i + 1];
+    if (t >= a.t && t <= b.t) {
+      const dt = b.t - a.t || 1e-8;
+      const alpha = (t - a.t) / dt;
+      const x = a.x + (b.x - a.x) * alpha;
+      const z = a.z + (b.z - a.z) * alpha;
+      const vx = (b.x - a.x) / dt;
+      const vz = (b.z - a.z) / dt;
+      return { x, z, t, velX: vx, velZ: vz };
+    }
+  }
+
+  // Fallback: return last
+  return { x: last.x, z: last.z, t: last.t, velX: particle.vel.x, velZ: particle.vel.z };
+}
+
+function updateFrameTransform() {
+  const offset = Math.max(0, frameTimeOffset);
+  const anchorOriginalTime = Math.max(0, sim.currentCoordinateTime - offset);
+
+  const originEvent = getFrameOriginEvent(anchorOriginalTime);
+  const boost = frameParticleId !== null && sim.particles[frameParticleId]
+    ? { vx: originEvent.velX ?? 0, vz: originEvent.velZ ?? 0 }
+    : { vx: 0, vz: 0 };
+
+  const originTransformed = lorentzTransform2p1(originEvent, boost, CONFIG.c);
+  
+  // Compute gamma and normalized boost direction for relativity of simultaneity
+  const v2 = boost.vx * boost.vx + boost.vz * boost.vz;
+  const beta2 = v2 / (CONFIG.c * CONFIG.c);
+  const gamma = 1 / Math.sqrt(Math.max(1e-12, 1 - beta2));
+  
+  frameTransform = {
+    boost,
+    anchorT: originTransformed.t,
+    originX: originTransformed.x,
+    originZ: originTransformed.z,
+    gamma,
+    v: Math.sqrt(v2),
+    boostNx: v2 > 1e-12 ? boost.vx / Math.sqrt(v2) : 0,
+    boostNz: v2 > 1e-12 ? boost.vz / Math.sqrt(v2) : 0,
+    anchorOriginalTime
+  };
+}
+
+function interpolateWorldlineEvent(a, b, alpha) {
+  const dt = b.t - a.t || 1e-8;
+  return {
+    x: a.x + (b.x - a.x) * alpha,
+    z: a.z + (b.z - a.z) * alpha,
+    t: a.t + dt * alpha,
+    velX: (b.x - a.x) / dt,
+    velZ: (b.z - a.z) / dt
+  };
+}
+
+function sampleParticleEventAtFrameTime(particle, targetAnchorT) {
+  const w = particle.worldline;
+  if (!w || w.length === 0) {
+    return { x: particle.pos.x, z: particle.pos.z, t: particle.coordinateTime, velX: particle.vel.x, velZ: particle.vel.z };
+  }
+
+  let best = null;
+  let bestDiff = Infinity;
+  let bestIndex = 0;
+
+  for (let i = 0; i < w.length - 1; i += 1) {
+    const a = w[i];
+    const b = w[i + 1];
+    const ta = lorentzTransform2p1(a, frameTransform.boost, CONFIG.c).t;
+    const tb = lorentzTransform2p1(b, frameTransform.boost, CONFIG.c).t;
+    const dt = tb - ta;
+    if (Math.abs(dt) > 1e-9) {
+      const alpha = (targetAnchorT - ta) / dt;
+      if (alpha >= 0 && alpha <= 1) {
+        return interpolateWorldlineEvent(a, b, alpha);
+      }
+    }
+
+    const diffA = Math.abs(targetAnchorT - ta);
+    if (diffA < bestDiff) {
+      bestDiff = diffA;
+      best = a;
+      bestIndex = i;
+    }
+    const diffB = Math.abs(targetAnchorT - tb);
+    if (diffB < bestDiff) {
+      bestDiff = diffB;
+      best = b;
+      bestIndex = i + 1;
+    }
+  }
+
+  if (!best) {
+    const first = w[0];
+    return { x: first.x, z: first.z, t: first.t, velX: 0, velZ: 0 };
+  }
+
+  // Use local segment to estimate velocity
+  const idx = Math.min(bestIndex, w.length - 2);
+  const next = w[idx + 1] || w[idx];
+  const prev = w[idx - 1] || w[idx];
+  const dt = next.t - prev.t || 1e-8;
+  return {
+    x: best.x,
+    z: best.z,
+    t: best.t,
+    velX: (next.x - prev.x) / dt,
+    velZ: (next.z - prev.z) / dt
+  };
+}
+
 function transformedEvent(x, z, t) {
-  return lorentzTransform2p1({ x, z, t }, { vx: 0, vz: 0 }, CONFIG.c);
+  const tr = lorentzTransform2p1({ x, z, t }, frameTransform.boost, CONFIG.c);
+  return {
+    x: tr.x - (frameTransform.originX ?? 0),
+    z: tr.z - (frameTransform.originZ ?? 0),
+    t: tr.t
+  };
 }
 
 function updateCamera(nowSec) {
-  controls.target.set(0, -CONFIG.boundingBoxHeight * 0.5, 0);
+  controls.target.set(0, 0, 0);
   controls.update();
 }
 
 function buildWorldlines() {
   clearGroup(worldlineGroup);
-  const nowT = sim.currentCoordinateTime;
+  const nowT = frameTransform.anchorT;
 
   for (const p of sim.particles) {
     if (p.worldline.length < 2) {
@@ -197,9 +426,8 @@ function buildWorldlines() {
     const geo = new THREE.TubeGeometry(curve, tubularSegments, 0.08, 8, false);
     const age = Math.max(0, nowT - p.worldline[0].t);
     const opacity = Math.max(0.75, 1 - age / CONFIG.verticalWindowSeconds);
-    const particleColor = particleMeshes[p.id].material.color.getHex();
     const mat = new THREE.MeshBasicMaterial({
-      color: particleColor,
+      color: p.color,
       transparent: true,
       opacity,
       depthWrite: false,
@@ -213,7 +441,7 @@ function buildWorldlines() {
 
 function buildRays() {
   clearGroup(rayGroup);
-  const nowT = sim.currentCoordinateTime;
+  const nowT = frameTransform.anchorT;
   const visibleRays = sim.receivedRays.filter((r) => nowT - r.receivedT <= CONFIG.historySeconds);
 
   for (const ray of visibleRays) {
@@ -226,7 +454,7 @@ function buildRays() {
     ];
     const geo = new THREE.BufferGeometry().setFromPoints(points);
     const opacity = Math.max(0.08, 1 - (nowT - ray.receivedT) / CONFIG.historySeconds);
-    const emitterColor = particleMeshes[ray.fromId].material.color.getHex();
+    const emitterColor = sim.particles[ray.fromId]?.color ?? 0xffffff;
     const mat = new THREE.LineBasicMaterial({
       color: emitterColor,
       transparent: true,
@@ -248,28 +476,47 @@ function updateSpeedTable() {
   }
 }
 
-function updateSpeedArrows(nowT) {
+function updateSpeedArrows(nowT, targetAnchorT) {
+  const tiny = Math.max(1e-3, CONFIG.properStep * 0.1);
   for (let i = 0; i < sim.particles.length; i += 1) {
     const p = sim.particles[i];
-    const speed = length(p.vel.x, p.vel.z);
     const arrow = speedArrows[i];
-    const e = transformedEvent(p.pos.x, p.pos.z, p.coordinateTime);
+    const sampled = sampleParticleEventAtFrameTime(p, targetAnchorT);
+    const e = transformedEvent(sampled.x, sampled.z, sampled.t);
 
     arrow.position.set(e.x, e.t - nowT, e.z);
+    const speed = Math.hypot(sampled.velX ?? 0, sampled.velZ ?? 0);
     if (speed < 1e-4) {
       arrow.visible = false;
       continue;
     }
 
-    arrow.visible = true;
-    arrow.setDirection(new THREE.Vector3(p.vel.x, 0, p.vel.z).normalize());
-    arrow.setLength(0.35 + speed * 1.2, 0.18, 0.1);
+    const sampledNext = sampleParticleEventAtFrameTime(p, targetAnchorT + tiny);
+    const trNext = transformedEvent(sampledNext.x, sampledNext.z, sampledNext.t);
+    const dir = new THREE.Vector3(trNext.x - e.x, 0, trNext.z - e.z);
+    if (dir.lengthSq() > 1e-8) {
+      dir.normalize();
+      arrow.visible = true;
+      arrow.setDirection(dir);
+      arrow.setLength(0.35 + speed * 1.2, 0.18, 0.1);
+    } else {
+      arrow.visible = false;
+    }
   }
 }
 
 function updateSimSpeedLabel() {
   if (simSpeedLabel) {
     simSpeedLabel.textContent = `Sim speed: ${simSpeedFactor.toFixed(2)}x`;
+  }
+}
+
+function updateFrameControls() {
+  if (frameSelect) {
+    populateFrameSelect();
+  }
+  if (frameTimeOffsetInput) {
+    frameTimeOffsetInput.value = frameTimeOffset.toFixed(1);
   }
 }
 
@@ -290,15 +537,43 @@ function renderFrame(nowMs) {
     targetCoordinateTime = sim.currentCoordinateTime;
   }
 
-  const nowT = sim.currentCoordinateTime;
+  updateFrameTransform();
+  const nowT = frameTransform.anchorT;
+  const anchorOriginalTime = frameTransform.anchorOriginalTime;
+  // Update origin marker and arrow for selected frame
+  if (frameParticleId !== null && sim.particles[frameParticleId]) {
+    const sampled = getFrameOriginEvent(anchorOriginalTime);
+    const tr = transformedEvent(sampled.x, sampled.z, sampled.t);
+    originMarker.visible = true;
+    originMarker.position.set(tr.x, tr.t - nowT, tr.z);
+
+    // small forward sample to compute direction in transformed frame
+    const tiny = Math.max(1e-3, CONFIG.properStep * 0.1);
+    const sampledNext = getFrameOriginEvent(anchorOriginalTime + tiny);
+    const trNext = transformedEvent(sampledNext.x, sampledNext.z, sampledNext.t);
+    const dir = new THREE.Vector3(trNext.x - tr.x, 0, trNext.z - tr.z);
+    if (dir.lengthSq() > 1e-8) {
+      dir.normalize();
+      originArrow.visible = true;
+      originArrow.position.set(tr.x, tr.t - nowT, tr.z);
+      originArrow.setDirection(dir);
+      originArrow.setLength(0.35 + Math.hypot(sampled.velX ?? 0, sampled.velZ ?? 0) * 1.2, 0.12, 0.06);
+    } else {
+      originArrow.visible = false;
+    }
+  } else {
+    originMarker.visible = false;
+    originArrow.visible = false;
+  }
   for (let i = 0; i < sim.particles.length; i += 1) {
     const p = sim.particles[i];
-    const e = transformedEvent(p.pos.x, p.pos.z, p.coordinateTime);
+    const sampled = sampleParticleEventAtFrameTime(p, frameTransform.anchorT);
+    const e = transformedEvent(sampled.x, sampled.z, sampled.t);
     particleMeshes[i].position.set(e.x, e.t - nowT, e.z);
   }
 
   updateSpeedTable();
-  updateSpeedArrows(nowT);
+  updateSpeedArrows(nowT, frameTransform.anchorT);
   buildWorldlines();
   buildRays();
   updateCamera(nowMs / 1000);
@@ -340,6 +615,16 @@ speedDownBtn?.addEventListener("click", () => {
 speedUpBtn?.addEventListener("click", () => {
   simSpeedFactor = Math.min(32, simSpeedFactor * 1.5);
   updateSimSpeedLabel();
+});
+
+frameSelect?.addEventListener("change", () => {
+  const selected = frameSelect.value;
+  frameParticleId = selected.startsWith("particle-") ? Number(selected.split("-")[1]) : null;
+});
+
+frameTimeOffsetInput?.addEventListener("input", () => {
+  const offset = Number(frameTimeOffsetInput.value);
+  frameTimeOffset = Number.isFinite(offset) && offset >= 0 ? offset : 0;
 });
 
 addParticleBtn?.addEventListener("click", () => {
