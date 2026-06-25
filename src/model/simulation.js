@@ -58,11 +58,19 @@ export function createSimulation(customConfig = {}) {
     pruneReceivedRays(receivedRays, currentCoordinateTime, config.historySeconds);
 
     const minT = currentCoordinateTime - config.historySeconds;
-    while (events.length && events[0].t < minT) {
-      events.shift();
+    let removeCount = 0;
+    while (removeCount < events.length && events[removeCount].t < minT) {
+      removeCount += 1;
     }
-    while (receptions.length && receptions[0].t < minT) {
-      receptions.shift();
+    if (removeCount > 0) {
+      events.splice(0, removeCount);
+    }
+    removeCount = 0;
+    while (removeCount < receptions.length && receptions[removeCount].t < minT) {
+      removeCount += 1;
+    }
+    if (removeCount > 0) {
+      receptions.splice(0, removeCount);
     }
   }
 

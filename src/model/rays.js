@@ -17,15 +17,23 @@ export function createRay(fromId, toId, emit) {
 
 export function pruneRays(rays, nowCoordinateTime, historySeconds) {
   const minT = nowCoordinateTime - historySeconds;
-  while (rays.length && rays[0].emitT < minT) {
-    rays.shift();
+  let removeCount = 0;
+  while (removeCount < rays.length && rays[removeCount].emitT < minT) {
+    removeCount += 1;
+  }
+  if (removeCount > 0) {
+    rays.splice(0, removeCount);
   }
 }
 
 export function pruneReceivedRays(receivedRays, nowCoordinateTime, historySeconds) {
   const minT = nowCoordinateTime - historySeconds;
-  while (receivedRays.length && receivedRays[0].receivedT < minT) {
-    receivedRays.shift();
+  let removeCount = 0;
+  while (removeCount < receivedRays.length && receivedRays[removeCount].receivedT < minT) {
+    removeCount += 1;
+  }
+  if (removeCount > 0) {
+    receivedRays.splice(0, removeCount);
   }
 }
 

@@ -55,8 +55,12 @@ export function recordWorldlinePoint(particle) {
 
 export function pruneWorldline(particle, nowCoordinateTime, historySeconds) {
   const minT = nowCoordinateTime - historySeconds;
-  while (particle.worldline.length && particle.worldline[0].t < minT) {
-    particle.worldline.shift();
+  let removeCount = 0;
+  while (removeCount < particle.worldline.length && particle.worldline[removeCount].t < minT) {
+    removeCount += 1;
+  }
+  if (removeCount > 0) {
+    particle.worldline.splice(0, removeCount);
   }
 }
 

@@ -75,6 +75,9 @@ scene.add(rayGroup);
 scene.add(speedArrowGroup);
 scene.add(particleGroup);
 
+const worldlineMeshes = [];
+let rayLineSegments = null;
+
 // Current-time plane and selected-frame origin marker
 const timePlane = new THREE.Mesh(
   new THREE.PlaneGeometry(CONFIG.boundingBoxSize, CONFIG.boundingBoxSize),
@@ -410,12 +413,39 @@ function updateCamera(nowSec) {
   controls.update();
 }
 
+class LinearWorldlineCurve extends THREE.Curve {
+  constructor(points) {
+    super();
+    this.points = points;
+  }
+
+  getPoint(t) {
+    const count = this.points.length;
+    if (count === 0) {
+      return new THREE.Vector3();
+    }
+    if (count === 1) {
+      return this.points[0].clone();
+    }
+
+    const scaled = t * (count - 1);
+    const index = Math.min(Math.floor(scaled), count - 2);
+    const alpha = scaled - index;
+    return this.points[index].clone().lerp(this.points[index + 1], alpha);
+  }
+}
+
 function buildWorldlines() {
-  clearGroup(worldlineGroup);
   const nowT = frameTransform.anchorT;
 
-  for (const p of sim.particles) {
+  for (let i = 0; i < sim.particles.length; i += 1) {
+    const p = sim.particles[i];
+    let mesh = worldlineMeshes[i];
+
     if (p.worldline.length < 2) {
+      if (mesh) {
+        mesh.visible = false;
+      }
       continue;
     }
 
@@ -425,51 +455,105 @@ function buildWorldlines() {
       pts.push(new THREE.Vector3(e.x, e.t - nowT, e.z));
     }
 
-    const curve = new THREE.CatmullRomCurve3(pts);
-    const tubularSegments = Math.max(12, pts.length * 2);
-    const geo = new THREE.TubeGeometry(curve, tubularSegments, 0.08, 8, false);
     const age = Math.max(0, nowT - p.worldline[0].t);
     const opacity = Math.max(0.75, 1 - age / CONFIG.verticalWindowSeconds);
-    const mat = new THREE.MeshBasicMaterial({
-      color: p.color,
-      transparent: true,
-      opacity,
-      depthWrite: false,
-      depthTest: false
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.renderOrder = 2;
-    worldlineGroup.add(mesh);
+    const curve = new LinearWorldlineCurve(pts);
+    const tubularSegments = Math.max(1, pts.length - 1) * 2;
+    const radius = 0.08;
+
+    if (!mesh) {
+      const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, 4, false);
+      const mat = new THREE.MeshBasicMaterial({
+        color: p.color,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+        depthTest: false
+      });
+      mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = 2;
+      worldlineGroup.add(mesh);
+      worldlineMeshes[i] = mesh;
+    } else {
+      mesh.geometry.dispose();
+      mesh.geometry = new THREE.TubeGeometry(curve, tubularSegments, radius, 4, false);
+      mesh.material.color.set(p.color);
+      mesh.material.opacity = opacity;
+      mesh.visible = true;
+    }
+  }
+
+  while (worldlineMeshes.length > sim.particles.length) {
+    const mesh = worldlineMeshes.pop();
+    if (mesh) {
+      worldlineGroup.remove(mesh);
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
   }
 }
 
 function buildRays() {
-  clearGroup(rayGroup);
   const nowT = frameTransform.anchorT;
   const visibleRays = sim.receivedRays.filter((r) => nowT - r.receivedT <= CONFIG.historySeconds);
 
-  for (const ray of visibleRays) {
+  if (visibleRays.length === 0) {
+    if (rayLineSegments) {
+      rayLineSegments.visible = false;
+    }
+    return;
+  }
+
+  const positionArray = new Float32Array(visibleRays.length * 6);
+  const colorArray = new Float32Array(visibleRays.length * 6);
+
+  visibleRays.forEach((ray, index) => {
     const start = transformedEvent(ray.emitX, ray.emitZ, ray.emitT);
     const end = transformedEvent(ray.receiveX, ray.receiveZ, ray.receivedT);
+    const alpha = Math.max(0.08, 1 - (nowT - ray.receivedT) / CONFIG.historySeconds);
+    const emitterColor = new THREE.Color(sim.particles[ray.fromId]?.color ?? 0xffffff).multiplyScalar(alpha);
+    const base = index * 6;
 
-    const points = [
-      new THREE.Vector3(start.x, start.t - nowT, start.z),
-      new THREE.Vector3(end.x, end.t - nowT, end.z)
-    ];
-    const geo = new THREE.BufferGeometry().setFromPoints(points);
-    const opacity = Math.max(0.08, 1 - (nowT - ray.receivedT) / CONFIG.historySeconds);
-    const emitterColor = sim.particles[ray.fromId]?.color ?? 0xffffff;
+    positionArray[base] = start.x;
+    positionArray[base + 1] = start.t - nowT;
+    positionArray[base + 2] = start.z;
+    positionArray[base + 3] = end.x;
+    positionArray[base + 4] = end.t - nowT;
+    positionArray[base + 5] = end.z;
+
+    colorArray[base] = emitterColor.r;
+    colorArray[base + 1] = emitterColor.g;
+    colorArray[base + 2] = emitterColor.b;
+    colorArray[base + 3] = emitterColor.r;
+    colorArray[base + 4] = emitterColor.g;
+    colorArray[base + 5] = emitterColor.b;
+  });
+
+  if (!rayLineSegments) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(positionArray, 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(colorArray, 3));
+
     const mat = new THREE.LineBasicMaterial({
-      color: emitterColor,
+      vertexColors: true,
       transparent: true,
-      opacity,
+      opacity: 1,
       depthWrite: false,
       depthTest: false
     });
-    const line = new THREE.Line(geo, mat);
-    line.renderOrder = 1;
-    rayGroup.add(line);
+
+    rayLineSegments = new THREE.LineSegments(geo, mat);
+    rayLineSegments.renderOrder = 1;
+    rayGroup.add(rayLineSegments);
+  } else {
+    const geo = rayLineSegments.geometry;
+    geo.setAttribute("position", new THREE.BufferAttribute(positionArray, 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(colorArray, 3));
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.color.needsUpdate = true;
   }
+
+  rayLineSegments.visible = true;
 }
 
 function updateSpeedTable() {
