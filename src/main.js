@@ -107,7 +107,7 @@ const speedArrows = [];
 const speedRows = [];
 
 function createParticleMesh(p) {
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: false,
     opacity: 1
@@ -140,13 +140,17 @@ function createSpeedArrow(p) {
     0.2,
     0.12
   );
-  if (arrow.line && arrow.line.material) {
-    arrow.line.material.color.set(0xffffff);
-    arrow.line.material.depthTest = false;
+  if (arrow.line) {
+    try {
+      arrow.line.material?.dispose();
+    } catch (e) {}
+    arrow.line.material = new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false, depthWrite: false });
   }
-  if (arrow.cone && arrow.cone.material) {
-    arrow.cone.material.color.set(0xffffff);
-    arrow.cone.material.depthTest = false;
+  if (arrow.cone) {
+    try {
+      arrow.cone.material?.dispose();
+    } catch (e) {}
+    arrow.cone.material = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, depthWrite: false });
   }
   arrow.renderOrder = 4;
   speedArrowGroup.add(arrow);
