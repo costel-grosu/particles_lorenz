@@ -57,6 +57,16 @@
         opacity: 0.9;
       }
 
+      #xrStatus {
+        margin-top: 8px;
+        color: #8fd3ff;
+        max-width: 280px;
+      }
+
+      #VRButton {
+        z-index: 3 !important;
+      }
+
       #speedTable {
         margin-top: 8px;
         border-collapse: collapse;
@@ -87,6 +97,7 @@
         <button id="addParticleBtn" type="button">Add particle</button>
         <button id="removeParticleBtn" type="button">Remove particle</button>
         <div id="simSpeedLabel">Sim speed: 1.00x</div>
+        <div id="xrStatus">Quest 3: Enter VR. Trigger turntable-grabs, sticks move, B exits.</div>
         <div style="margin-top: 8px;">
           <label for="frameSelect">View frame:</label>
           <select id="frameSelect" style="margin-left: 6px; min-width: 120px;">
@@ -95,7 +106,7 @@
         </div>
         <div style="margin-top: 6px; display: flex; align-items: center; gap: 6px;">
           <label for="frameTimeOffset">Anchor offset (s):</label>
-          <input id="frameTimeOffset" type="number" min="0" step="0.1" value="0" style="width: 5.5em;" />
+          <input id="frameTimeOffset" type="number" min="0" step="0.1" value="10" style="width: 5.5em;" />
           <span style="opacity: 0.8; font-size: 11px;">past time baseline</span>
         </div>
         <table id="speedTable">
@@ -109,6 +120,6 @@
         </table>
       </div>
     </div>
-    <script type="module" src="./src/main.js?v=1"></script>
+    <script type="module" src="./src/main.js?v=12"></script>
   </body>
 </html>

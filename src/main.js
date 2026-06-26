@@ -1,5 +1,6 @@
 import * as THREE from "https://unpkg.com/three@0.162.0/build/three.module.js";
 import { OrbitControls } from "https://unpkg.com/three@0.162.0/examples/jsm/controls/OrbitControls.js?module";
+import { VRButton } from "https://unpkg.com/three@0.162.0/examples/jsm/webxr/VRButton.js?module";
 import { CONFIG } from "./config.js";
 import { createSimulation } from "./model/simulation.js";
 import { length } from "./model/math.js";
@@ -14,6 +15,7 @@ const addParticleBtn = document.getElementById("addParticleBtn");
 const removeParticleBtn = document.getElementById("removeParticleBtn");
 const simSpeedLabel = document.getElementById("simSpeedLabel");
 const speedTableBody = document.getElementById("speedTableBody");
+const xrStatus = document.getElementById("xrStatus");
 const sim = createSimulation();
 
 const frameSelect = document.getElementById("frameSelect");
@@ -22,10 +24,16 @@ const frameTimeOffsetInput = document.getElementById("frameTimeOffset");
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType("local-floor");
 app.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color("#04070f");
+
+const contentRoot = new THREE.Group();
+scene.add(contentRoot);
 
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 500);
 const sceneSpan = Math.max(CONFIG.boundingBoxSize, CONFIG.boundingBoxHeight);
@@ -42,10 +50,10 @@ dir.position.set(4, 10, 6);
 scene.add(dir);
 
 const axes = new THREE.AxesHelper(5);
-scene.add(axes);
+contentRoot.add(axes);
 
 const grid = new THREE.GridHelper(24, 24, 0x444444, 0x222222);
-scene.add(grid);
+contentRoot.add(grid);
 
 function createBoundingBox() {
   const width = CONFIG.boundingBoxSize;
@@ -61,7 +69,7 @@ function createBoundingBox() {
   });
   const box = new THREE.LineSegments(edges, material);
   box.position.set(0, 0, 0);
-  scene.add(box);
+  contentRoot.add(box);
 }
 
 createBoundingBox();
@@ -70,10 +78,10 @@ const particleGroup = new THREE.Group();
 const worldlineGroup = new THREE.Group();
 const rayGroup = new THREE.Group();
 const speedArrowGroup = new THREE.Group();
-scene.add(worldlineGroup);
-scene.add(rayGroup);
-scene.add(speedArrowGroup);
-scene.add(particleGroup);
+contentRoot.add(worldlineGroup);
+contentRoot.add(rayGroup);
+contentRoot.add(speedArrowGroup);
+contentRoot.add(particleGroup);
 
 const worldlineMeshes = [];
 let rayLineSegments = null;
@@ -81,27 +89,34 @@ let rayLineSegments = null;
 // Current-time plane and selected-frame origin marker
 const timePlane = new THREE.Mesh(
   new THREE.PlaneGeometry(CONFIG.boundingBoxSize, CONFIG.boundingBoxSize),
-  new THREE.MeshBasicMaterial({ color: 0x2a9df4, transparent: true, opacity: 0.12, side: THREE.DoubleSide })
+  new THREE.MeshBasicMaterial({
+    color: 0x2a9df4,
+    transparent: true,
+    opacity: 0.12,
+    side: THREE.DoubleSide,
+    depthTest: false,
+    depthWrite: false
+  })
 );
 timePlane.rotation.x = -Math.PI / 2;
 timePlane.position.y = 0;
 timePlane.renderOrder = 0;
-scene.add(timePlane);
+contentRoot.add(timePlane);
 
 const originSphereGeom = new THREE.SphereGeometry(0.14, 12, 12);
 const originSphereMat = new THREE.MeshStandardMaterial({ color: 0xffdd57, metalness: 0.2, roughness: 0.6 });
 const originMarker = new THREE.Mesh(originSphereGeom, originSphereMat);
 originMarker.renderOrder = 5;
 originMarker.visible = false;
-scene.add(originMarker);
+contentRoot.add(originMarker);
 
 const originArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0), 0.5, 0xffdd57, 0.12, 0.08);
 originArrow.renderOrder = 6;
 originArrow.visible = false;
-scene.add(originArrow);
+contentRoot.add(originArrow);
 
 let frameParticleId = null;
-let frameTimeOffset = 0;
+let frameTimeOffset = 10;
 let frameTransform = { boost: { vx: 0, vz: 0 }, anchorT: 0, originX: 0, originZ: 0 };
 
 const sphereGeometry = new THREE.SphereGeometry(0.12, 14, 14);
@@ -212,7 +227,160 @@ let inspectPaused = false;
 let simPaused = false;
 let renderStopped = false;
 let simSpeedFactor = 1;
-let rafId = null;
+let renderLoopActive = false;
+
+const xrInitialDistance = 3.8;
+const xrInitialScale = 0.16;
+const xrGrabRotateGain = 3.6;
+const xrGrabPitchGain = 1.25;
+const xrGrabMoveGain = 1.25;
+const xrStickRotateSpeed = 2.6;
+const xrStickZoomSpeed = 2.0;
+const xrStickPanSpeed = 2.8;
+const xrControllers = [];
+const xrButtonStates = new WeakMap();
+let activeXRGrab = null;
+let pendingXRRecenter = false;
+
+function resetXRContentTransform() {
+  contentRoot.position.set(0, 1.35, -xrInitialDistance);
+  contentRoot.rotation.set(-0.06, 0, 0);
+  contentRoot.scale.setScalar(xrInitialScale);
+  activeXRGrab = null;
+}
+
+function restoreDesktopContentTransform() {
+  contentRoot.position.set(0, 0, 0);
+  contentRoot.rotation.set(0, 0, 0);
+  contentRoot.scale.setScalar(1);
+}
+
+function angleAroundY(point, center) {
+  return Math.atan2(point.x - center.x, point.z - center.z);
+}
+
+function normalizeAngle(angle) {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
+
+function addXRController(index) {
+  const controller = renderer.xr.getController(index);
+  controller.userData.index = index;
+  controller.addEventListener("selectstart", () => {
+    const startPosition = new THREE.Vector3().setFromMatrixPosition(controller.matrixWorld);
+    const rootPosition = contentRoot.position.clone();
+    activeXRGrab = {
+      controller,
+      startPosition,
+      rootPosition,
+      rootRotation: contentRoot.rotation.clone(),
+      startAngle: angleAroundY(startPosition, rootPosition)
+    };
+  });
+  controller.addEventListener("selectend", () => {
+    if (activeXRGrab?.controller === controller) {
+      activeXRGrab = null;
+    }
+  });
+
+  const rayGeometry = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0, -1)
+  ]);
+  const rayMaterial = new THREE.LineBasicMaterial({ color: 0x8fd3ff, transparent: true, opacity: 0.65 });
+  const ray = new THREE.Line(rayGeometry, rayMaterial);
+  ray.name = "controller-ray";
+  ray.scale.z = 2;
+  controller.add(ray);
+  scene.add(controller);
+  xrControllers.push(controller);
+}
+
+addXRController(0);
+addXRController(1);
+
+function getStickAxes(gamepad) {
+  if (!gamepad || !gamepad.axes || gamepad.axes.length < 2) {
+    return null;
+  }
+  const offset = gamepad.axes.length >= 4 ? 2 : 0;
+  const x = gamepad.axes[offset] ?? 0;
+  const y = gamepad.axes[offset + 1] ?? 0;
+  const deadzone = 0.15;
+  return {
+    x: Math.abs(x) > deadzone ? x : 0,
+    y: Math.abs(y) > deadzone ? y : 0
+  };
+}
+
+function updateXRControls(dtSec) {
+  if (!renderer.xr.isPresenting) {
+    return;
+  }
+
+  if (pendingXRRecenter) {
+    resetXRContentTransform();
+    pendingXRRecenter = false;
+  }
+
+  if (activeXRGrab) {
+    const currentPosition = new THREE.Vector3().setFromMatrixPosition(activeXRGrab.controller.matrixWorld);
+    const deltaPosition = currentPosition.clone().sub(activeXRGrab.startPosition);
+    const currentAngle = angleAroundY(currentPosition, activeXRGrab.rootPosition);
+    const yawDelta = normalizeAngle(currentAngle - activeXRGrab.startAngle) * xrGrabRotateGain;
+    const pitchDelta = THREE.MathUtils.clamp(
+      -(currentPosition.y - activeXRGrab.startPosition.y) * xrGrabPitchGain,
+      -0.65,
+      0.65
+    );
+
+    contentRoot.position.copy(activeXRGrab.rootPosition).addScaledVector(deltaPosition, xrGrabMoveGain);
+    contentRoot.rotation.set(
+      THREE.MathUtils.clamp(activeXRGrab.rootRotation.x + pitchDelta, -1.15, 1.15),
+      activeXRGrab.rootRotation.y + yawDelta,
+      activeXRGrab.rootRotation.z
+    );
+  }
+
+  const session = renderer.xr.getSession();
+  for (const inputSource of session?.inputSources ?? []) {
+    const gamepad = inputSource.gamepad;
+    const buttons = gamepad?.buttons ?? [];
+    const buttonState = xrButtonStates.get(inputSource) ?? { exitPressed: false, recenterPressed: false };
+    const exitPressed = inputSource.handedness === "right" && Boolean(buttons[5]?.pressed);
+    const recenterPressed = buttons.some((button, index) => index >= 3 && index !== 5 && button.pressed);
+    if (exitPressed && !buttonState.exitPressed) {
+      session?.end();
+    }
+    if (recenterPressed && !buttonState.recenterPressed) {
+      pendingXRRecenter = true;
+    }
+    buttonState.exitPressed = exitPressed;
+    buttonState.recenterPressed = recenterPressed;
+    xrButtonStates.set(inputSource, buttonState);
+
+    if (activeXRGrab) {
+      continue;
+    }
+
+    const axes = getStickAxes(inputSource.gamepad);
+    if (!axes || (axes.x === 0 && axes.y === 0)) {
+      continue;
+    }
+
+    if (inputSource.handedness === "right") {
+      contentRoot.rotation.y += axes.x * dtSec * xrStickRotateSpeed;
+      const zoomFactor = Math.exp(-axes.y * dtSec * xrStickZoomSpeed);
+      const nextScale = THREE.MathUtils.clamp(contentRoot.scale.x * zoomFactor, 0.04, 1.2);
+      contentRoot.scale.setScalar(nextScale);
+    } else if (inputSource.handedness === "left") {
+      const panSpeed = xrStickPanSpeed * Math.max(0.3, contentRoot.scale.x / xrInitialScale);
+      contentRoot.position.x += axes.x * dtSec * panSpeed;
+      contentRoot.position.z += axes.y * dtSec * panSpeed;
+    }
+  }
+}
+
 renderer.domElement.addEventListener("pointerdown", () => {
   inspectPaused = true;
 });
@@ -224,8 +392,29 @@ window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
-  if (!renderStopped && rafId === null) {
+  if (!renderStopped && !renderLoopActive) {
     renderFrame(performance.now());
+  }
+});
+
+renderer.xr.addEventListener("sessionstart", () => {
+  controls.enabled = false;
+  resetXRContentTransform();
+  prev = performance.now();
+  targetCoordinateTime = sim.currentCoordinateTime;
+  if (xrStatus) {
+    xrStatus.textContent = "VR active: trigger grabs, right stick zooms/rotates, left stick pans, stick click recenters.";
+  }
+});
+
+renderer.xr.addEventListener("sessionend", () => {
+  controls.enabled = true;
+  activeXRGrab = null;
+  restoreDesktopContentTransform();
+  prev = performance.now();
+  targetCoordinateTime = sim.currentCoordinateTime;
+  if (xrStatus) {
+    xrStatus.textContent = "Quest 3: Enter VR. Trigger grabs, right stick zooms/rotates, left stick pans.";
   }
 });
 
@@ -409,6 +598,9 @@ function transformedEvent(x, z, t) {
 }
 
 function updateCamera(nowSec) {
+  if (renderer.xr.isPresenting) {
+    return;
+  }
   controls.target.set(0, 0, 0);
   controls.update();
 }
@@ -456,19 +648,22 @@ function buildWorldlines() {
     }
 
     const age = Math.max(0, nowT - p.worldline[0].t);
-    const opacity = Math.max(0.75, 1 - age / CONFIG.verticalWindowSeconds);
+    const opacity = 1;
     const curve = new LinearWorldlineCurve(pts);
     const tubularSegments = Math.max(1, pts.length - 1) * 2;
     const radius = 0.08;
 
     if (!mesh) {
       const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, 4, false);
-      const mat = new THREE.MeshBasicMaterial({
+      const mat = new THREE.MeshStandardMaterial({
         color: p.color,
-        transparent: true,
+        emissive: p.color,
+        emissiveIntensity: 0.18,
+        roughness: 0.5,
+        transparent: false,
         opacity,
-        depthWrite: false,
-        depthTest: false
+        depthWrite: true,
+        depthTest: true
       });
       mesh = new THREE.Mesh(geo, mat);
       mesh.renderOrder = 2;
@@ -478,7 +673,9 @@ function buildWorldlines() {
       mesh.geometry.dispose();
       mesh.geometry = new THREE.TubeGeometry(curve, tubularSegments, radius, 4, false);
       mesh.material.color.set(p.color);
+      mesh.material.emissive?.set(p.color);
       mesh.material.opacity = opacity;
+      mesh.material.transparent = false;
       mesh.visible = true;
     }
   }
@@ -665,29 +862,30 @@ function renderFrame(nowMs) {
   buildWorldlines();
   buildRays();
   updateCamera(nowMs / 1000);
+  updateXRControls(dtSec);
   renderer.render(scene, camera);
 }
 
 function animate(nowMs) {
   renderFrame(nowMs);
-  rafId = requestAnimationFrame(animate);
 }
 
 function startAnimationLoop() {
-  if (rafId !== null) {
+  if (renderLoopActive) {
     return;
   }
   prev = performance.now();
   targetCoordinateTime = sim.currentCoordinateTime;
-  rafId = requestAnimationFrame(animate);
+  renderer.setAnimationLoop(animate);
+  renderLoopActive = true;
 }
 
 function stopAnimationLoop() {
-  if (rafId === null) {
+  if (!renderLoopActive) {
     return;
   }
-  cancelAnimationFrame(rafId);
-  rafId = null;
+  renderer.setAnimationLoop(null);
+  renderLoopActive = false;
 }
 
 pauseBtn?.addEventListener("click", () => {

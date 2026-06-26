@@ -32,6 +32,7 @@ Three.js visualization of particles in flat spacetime (2 space dimensions + 1 ti
 - `Speed +50%`: multiply simulation speed factor by `1.5`.
 - `Add particle`: add one particle at runtime.
 - `Remove particle`: remove the last added particle (minimum 1 kept).
+- `Enter VR`: starts an immersive WebXR session on compatible headsets such as Quest 3.
 - `Space`: shortcut for pause/resume simulation.
 - Mouse (OrbitControls): inspect scene manually.
 
@@ -73,6 +74,18 @@ Then open:
 - `http://localhost:8000`
 
 > If you have Python 2 (not recommended): `python -m SimpleHTTPServer 8000`
+
+## Quest 3 / WebXR
+Open the app in Meta Quest Browser and press `Enter VR`.
+
+WebXR requires a secure origin. `localhost` is allowed, but opening a plain `http://<your-pc-ip>:8000` page from the headset usually is not. For headset testing from another device, serve the app over HTTPS or tunnel it through an HTTPS URL.
+
+In VR, the scene starts in front of you at a smaller scale:
+- Hold either trigger and move your hand around the visualization to grab and rotate it.
+- Use the right thumbstick left/right to rotate and up/down to zoom.
+- Use the left thumbstick to pan the visualization.
+- Click a thumbstick or face button to reset the visualization to its starting VR position.
+- Press `B` on the right controller to exit VR.
 
 ## Tests
 ```bash
